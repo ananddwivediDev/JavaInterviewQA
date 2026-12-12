@@ -197,6 +197,124 @@ abstract class Builder<T extends Builder<T>> { abstract T self(); }   // fluent 
 ### 🟣 Q20. Heap pollution and `@SafeVarargs`
 Generic varargs create a `T[]` whose real type is `Object[]`; storing the wrong type compiles but fails later. Mark *safe* final/static/private methods with `@SafeVarargs`.
 
+
+---
+
+## More frequently asked questions (Q21–Q50)
+
+### 🟢 Q21. How do you compare strings correctly?
+`a.equals(b)` for content, `equalsIgnoreCase` for case-insensitive, `compareTo` for ordering. To avoid an NPE put the literal first (`"YES".equals(input)`) or use `Objects.equals(a, b)`.
+
+### 🟢 Q22. How many objects does `new String("hi")` create?
+Up to two: the `"hi"` literal in the pool (if it isn't already there) and a new object on the heap.
+
+### 🟢 Q23. Why is `char[]` preferred over `String` for passwords?
+A `String` is immutable and may stay in memory (and the pool) until GC; a `char[]` can be wiped with `Arrays.fill(pwd, '\0')` right after use. This is why `Console.readPassword()` returns `char[]`.
+
+### 🟢 Q24. `split`, `join` and `StringJoiner`
+```java
+"a,b,,c".split(",");             // [a, b, , c]  (trailing empty strings removed)
+String.join("-", List.of("a", "b")); // "a-b"
+var j = new StringJoiner(", ", "[", "]"); j.add("x").add("y"); // "[x, y]"
+```
+`split` takes a **regex**, so `"a.b".split("\\.")`.
+
+### 🟢 Q25. Array vs ArrayList
+An array has a fixed size, can hold primitives, and is covariant (`Object[] o = new String[1]` compiles but fails at runtime with `ArrayStoreException`). An `ArrayList` grows automatically, holds objects only, is generic and invariant.
+
+### 🟢 Q26. How does ArrayList grow?
+When full it grows to about 1.5× (`old + old >> 1`) and copies the array. Pre-size it with `new ArrayList<>(expected)` when you know the size.
+
+### 🟢 Q27. HashMap vs Hashtable vs ConcurrentHashMap
+| | HashMap | Hashtable | ConcurrentHashMap |
+|---|---|---|---|
+| Thread-safe | ❌ | ✅ (one lock for all) | ✅ (fine-grained) |
+| Null key/value | 1 key + values | ❌ | ❌ |
+| Status | Default | Legacy | Use for concurrency |
+
+### 🟢 Q28. HashMap vs TreeMap vs LinkedHashMap
+HashMap: no order, O(1). LinkedHashMap: insertion (or access) order. TreeMap: sorted by key, O(log n), and navigation methods (`floorKey`, `headMap`, `ceilingEntry`).
+
+### 🟢 Q29. How do you iterate a Map?
+```java
+for (var e : map.entrySet()) System.out.println(e.getKey() + "=" + e.getValue());
+map.forEach((k, v) -> System.out.println(k + "=" + v));
+```
+Iterate `entrySet()` rather than `keySet()` + `get()` (that does two lookups).
+
+### 🟢 Q30. Queue vs Deque vs Stack
+`Queue` = FIFO (`offer`/`poll`). `Deque` = both ends, and also works as a stack (`push`/`pop`). `Stack` is a legacy synchronized class; use `ArrayDeque` instead.
+
+### 🔵 Q31. What is `PriorityQueue` and how is it implemented?
+A binary min-heap in an array: `offer`/`poll` are O(log n), `peek` O(1). Pass a comparator for a max-heap (`Comparator.reverseOrder()`). Iteration order is **not** sorted.
+
+### 🔵 Q32. How do you make a collection thread-safe?
+`Collections.synchronizedList(...)` (you must still lock manually when iterating), or better the concurrent classes: `ConcurrentHashMap`, `CopyOnWriteArrayList` (read-heavy), `ConcurrentLinkedQueue`, `BlockingQueue` implementations.
+
+### 🔵 Q33. CopyOnWriteArrayList — when to use it
+Every write copies the whole array; reads are lock-free over a snapshot. Good for rarely-changed listener lists, bad for write-heavy data.
+
+### 🔵 Q34. `Arrays.asList` vs `List.of`
+`Arrays.asList` is fixed-size but **writable** (`set` works), backed by the array, and allows nulls. `List.of` is fully unmodifiable and rejects nulls.
+
+### 🔵 Q35. How do you remove duplicates from a list while keeping order?
+`new ArrayList<>(new LinkedHashSet<>(list))` or `list.stream().distinct().toList()`.
+
+### 🔵 Q36. How do you sort a Map by value?
+```java
+map.entrySet().stream()
+   .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+   .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, LinkedHashMap::new));
+```
+
+### 🔵 Q37. What happens if a HashMap key's hashCode changes after insertion?
+The entry sits in the bucket for the *old* hash, so `get` with the changed key usually misses and the entry leaks. Keys must be immutable — records, `String` or `Integer`.
+
+### 🔵 Q38. Why must HashMap capacity be a power of two?
+So `hash & (n - 1)` can replace the slower `%` to find the bucket; the spread step `h ^ (h >>> 16)` mixes high bits in so they still matter.
+
+### 🔵 Q39. What does `Iterator.remove()` do differently from `list.remove()`?
+It removes the current element safely during iteration and updates the expected `modCount`, so there is no `ConcurrentModificationException`.
+
+### 🔵 Q40. `Collections` utility methods worth knowing
+`sort`, `reverse`, `shuffle`, `frequency`, `max`/`min`, `nCopies`, `unmodifiableX`, `synchronizedX`, `emptyList`, `singletonList`, `binarySearch`.
+
+### 🔵 Q41. `NavigableMap` example: find the price tier for an amount
+```java
+NavigableMap<Integer, String> tiers = new TreeMap<>(Map.of(0, "BRONZE", 1000, "SILVER", 5000, "GOLD"));
+tiers.floorEntry(2500).getValue();   // "SILVER"
+```
+
+### 🔵 Q42. Generic method vs generic class
+```java
+class Box<T> { T value; }                                   // generic class
+static <T> List<T> listOf2(T a, T b) { return List.of(a, b); } // generic method
+```
+
+### 🔵 Q43. Can you create a generic array?
+Not directly (`new T[]` is illegal because of erasure). Use `List<T>`, or `(T[]) Array.newInstance(type, n)` with a `Class<T>` token.
+
+### 🔵 Q44. Raw types — why avoid them?
+A raw `List` turns off generic type checks, so `ClassCastException`s appear far from the cause. They exist only for pre-Java-5 compatibility.
+
+### 🟣 Q45. What is `Spliterator`?
+"Splittable iterator" used by streams for parallelism: `trySplit`, `tryAdvance`, and characteristics such as `SIZED`, `ORDERED`, `IMMUTABLE`. Arrays and `ArrayList` split well; `LinkedList` doesn't.
+
+### 🟣 Q46. How does `TreeMap` handle a comparator inconsistent with `equals`?
+It uses only the comparator, so two keys that compare as 0 are treated as the same key even if `equals` is false (a `BigDecimal` example: `2.0` and `2.00`). Sets and maps then disagree with `HashSet`/`HashMap`.
+
+### 🟣 Q47. Memory overhead of boxed collections
+A `List<Integer>` of 1M elements costs roughly 16 MB (object headers + references) against 4 MB for `int[]`. For big data use primitive arrays, `IntStream`, or primitive collection libraries.
+
+### 🟣 Q48. What does `String.intern()` cost, and when would you use it?
+It looks up a native hash table and can slow down if overused. Use it only for a small, highly repetitive set of strings (e.g. parsed enum-like values); G1 string deduplication is usually the better option.
+
+### 🔴 Q49. How do you choose a cache implementation for a service?
+Local (Caffeine) for per-instance hot data with a size bound and TTL. Distributed (Redis) when instances must share or data is expensive to recompute. Two-level (Caffeine + Redis) for hot keys. Always define eviction, TTL, invalidation and metrics (hit rate).
+
+### 🔴 Q50. A team stores 50M objects in a `HashMap` and GC pauses are long. What do you suggest?
+Measure first (heap dump, allocation profile). Options: pre-size the map, use primitive-keyed maps, compress or encode values, move the data off-heap (Chronicle Map) or to Redis, or use ZGC. Often the real fix is not keeping all that data in memory.
+
 ---
 
 ### Quick revision

@@ -250,6 +250,90 @@ Java 17 · `javax.*` → `jakarta.*` · Spring Security 6 (`SecurityFilterChain`
 ### Q25. Production-readiness checklist for a Spring Boot service
 Health probes (liveness ≠ readiness) · graceful shutdown (`server.shutdown=graceful`) · timeouts on every client · connection-pool sizing (HikariCP) · structured logs plus correlation IDs · metrics and RED dashboards · distributed tracing · secrets from Vault or a cloud secret manager · DB migrations with Flyway/Liquibase · resilience (retry, circuit breaker, bulkhead) · security headers · OpenAPI docs · SBOM plus dependency scanning.
 
+
+---
+
+## More frequently asked questions (Q26–Q50)
+
+### 🟢 Q26. `@Component` vs `@Bean`
+`@Component` goes on your own class and is found by component scanning. `@Bean` goes on a method in a `@Configuration` class — use it for third-party classes or when creation needs logic.
+
+### 🟢 Q27. `@Controller` vs `@RestController`
+`@RestController` = `@Controller` + `@ResponseBody`: return values are written as JSON instead of being resolved as view names.
+
+### 🟢 Q28. `@RequestParam` vs `@PathVariable` vs `@RequestBody`
+`/orders/{id}` → `@PathVariable`. `?status=OPEN` → `@RequestParam`. JSON payload → `@RequestBody`. Headers → `@RequestHeader`.
+
+### 🟢 Q29. What are Spring Boot starters?
+Curated dependency bundles, e.g. `spring-boot-starter-web` (Spring MVC + Tomcat + Jackson), `-data-jpa`, `-security`, `-actuator`, `-test`. Versions are managed by the Boot parent/BOM.
+
+### 🟢 Q30. How do you change the embedded server port or the server itself?
+`server.port=8081` (or `0` for random). To switch to Jetty or Undertow, exclude `spring-boot-starter-tomcat` and add the other starter.
+
+### 🟢 Q31. `@Value` vs `@ConfigurationProperties`
+`@Value("${x}")` injects a single value. `@ConfigurationProperties` binds a whole group into a typed, validated object — preferred for anything beyond one or two values.
+
+### 🟢 Q32. Property-source precedence (highest first, simplified)
+Command-line args → `SPRING_APPLICATION_JSON` → OS environment variables → profile-specific `application-{profile}.yml` → `application.yml` → `@PropertySource` → defaults. Environment variables use relaxed binding: `SPRING_DATASOURCE_URL`.
+
+### 🟢 Q33. What is `CommandLineRunner` / `ApplicationRunner`?
+Beans whose `run` method executes once after the context starts — for seeding data or warm-up. `ApplicationRunner` receives parsed `ApplicationArguments`.
+
+### 🔵 Q34. `BeanFactory` vs `ApplicationContext`
+`BeanFactory` is the basic container (lazy). `ApplicationContext` adds eager singletons, events, i18n, AOP integration and environment/profiles — it's what you always use.
+
+### 🔵 Q35. Injecting a prototype bean into a singleton — what's the problem?
+The prototype is injected once, so the singleton keeps the same instance. Fix with `ObjectProvider<MyProto>` (`provider.getObject()`), `@Lookup` methods, or a scoped proxy.
+
+### 🔵 Q36. What is `@Conditional` and its common variants?
+Register a bean only if a condition holds: `@ConditionalOnProperty`, `@ConditionalOnClass`, `@ConditionalOnMissingBean`, `@ConditionalOnBean`, `@Profile`. This is the backbone of auto-configuration.
+
+### 🔵 Q37. `@Profile` use cases
+Different beans per environment: a mock payment client in `dev`, the real one in `prod`; `@Profile("!prod")` for test data loaders. Don't use profiles for per-customer features — use config or feature flags.
+
+### 🔵 Q38. How does Jackson serialization work in Spring Boot, and how do you customise it?
+`MappingJackson2HttpMessageConverter` uses an auto-configured `ObjectMapper`. Customise it with `spring.jackson.*` properties, a `Jackson2ObjectMapperBuilderCustomizer` bean, or annotations (`@JsonProperty`, `@JsonIgnore`, `@JsonFormat`). Records are supported out of the box.
+
+### 🔵 Q39. Filter vs Interceptor vs AOP
+| | Filter | HandlerInterceptor | AOP |
+|---|---|---|---|
+| Level | Servlet (before Spring MVC) | Spring MVC handler | Any Spring bean method |
+| Sees | Raw request/response | Handler + ModelAndView | Method args/return |
+| Use | Security, CORS, logging, compression | Auth checks per handler, locale | Transactions, metrics, auditing |
+
+### 🔵 Q40. How do you call code asynchronously in Spring?
+`@EnableAsync` + `@Async` on a public method of another bean (self-invocation won't work), with a configured `ThreadPoolTaskExecutor` (the default one is not suitable for production). Return a `CompletableFuture` to get results.
+
+### 🔵 Q41. How does `@Scheduled` work and what's the cluster problem?
+`@EnableScheduling` + `@Scheduled(cron = "0 0 * * * *")`. Every instance runs the job, so in a cluster use ShedLock (a DB lock), a leader election, or an external scheduler.
+
+### 🔵 Q42. How does `@Cacheable` work?
+A proxy checks the cache (key = method arguments) before calling the method. Configure a provider (Caffeine, Redis). `@CacheEvict` and `@CachePut` keep it fresh. The same self-invocation and proxy pitfalls as `@Transactional` apply.
+
+### 🔵 Q43. How do you validate a request?
+Add `spring-boot-starter-validation`, annotate DTO fields (`@NotBlank`, `@Email`, `@Size`, `@Pattern`), put `@Valid` on the parameter, and handle `MethodArgumentNotValidException`. For service-level validation use `@Validated` on the class. Custom rules are a `ConstraintValidator`.
+
+### 🔵 Q44. What is Spring Boot DevTools?
+Automatic restart on classpath changes and LiveReload for development. It's disabled automatically in packaged jars.
+
+### 🟣 Q45. How does Spring create proxies — JDK vs CGLIB?
+JDK dynamic proxies need an interface. CGLIB subclasses the class (no `final` classes or methods). Spring Boot defaults to CGLIB (`proxyTargetClass=true`) so injection by class type works.
+
+### 🟣 Q46. How do you write your own Spring Boot starter?
+Two modules: `xyz-autoconfigure` (an `@AutoConfiguration` class + conditions + `@ConfigurationProperties` + an `AutoConfiguration.imports` file) and `xyz-starter` (a pom that depends on it plus the libraries). Add configuration metadata for IDE hints, and test with `ApplicationContextRunner`.
+
+### 🟣 Q47. How does graceful shutdown work?
+`server.shutdown=graceful` + `spring.lifecycle.timeout-per-shutdown-phase=30s`. On SIGTERM the server stops accepting new requests and finishes in-flight ones. In Kubernetes, the readiness probe fails first, and a `preStop` sleep gives the load balancer time to drain.
+
+### 🟣 Q48. Liveness vs readiness probes in Boot
+`/actuator/health/liveness`: is the app broken and in need of a restart? Keep it simple — no DB check. `/actuator/health/readiness`: can it take traffic now (dependencies, warm-up)? Putting a DB check in liveness causes restart storms during a DB outage.
+
+### 🔴 Q49. How do you reduce Spring Boot startup time and memory for many small services?
+Measure with the `/actuator/startup` endpoint; trim unused starters; lazy initialisation where it's safe; AppCDS (`-XX:SharedArchiveFile`); Spring AOT plus a GraalVM native image for scale-to-zero; avoid classpath-scanning-heavy libraries; on Java 21 use virtual threads instead of large thread pools.
+
+### 🔴 Q50. How do you keep 100 Spring Boot services up to date safely?
+A shared parent BOM/platform starter, Renovate/Dependabot PRs with automated tests, a canary release per service, a support policy (stay within N minor versions of the latest Boot release), migration guides with OpenRewrite recipes (e.g. Boot 2 → 3 automated), and dashboards showing version drift across the estate.
+
 ---
 
 ### Quick revision

@@ -219,6 +219,98 @@ enum Registry { INSTANCE; }
 ### Q23. Distributed vs in-JVM locking
 `synchronized` only works inside one JVM. Across instances use DB row locks (`SELECT … FOR UPDATE`), optimistic versioning, Redis locks (Redisson, with a lease plus fencing token), or ZooKeeper/etcd. Better still: design so it isn't needed (single-writer partitioning).
 
+
+---
+
+## More frequently asked questions (Q24–Q50)
+
+### 🟢 Q24. Runnable vs Callable
+`Runnable.run()` returns nothing and can't throw checked exceptions. `Callable.call()` returns a value and can throw. Submit either to an `ExecutorService`.
+
+### 🟢 Q25. What does `join()` do?
+The calling thread waits until the target thread finishes (optionally with a timeout).
+
+### 🟢 Q26. Daemon vs user threads
+The JVM exits when only daemon threads remain (GC and housekeeping threads are daemons). Set it with `t.setDaemon(true)` before `start()`.
+
+### 🟢 Q27. Can you start a thread twice?
+No — the second `start()` throws `IllegalThreadStateException`.
+
+### 🟢 Q28. What is a race condition?
+The result depends on thread timing, typically a read-modify-write on shared data (`count++`, check-then-act). Fix with atomics, locks, or no shared mutable state.
+
+### 🟢 Q29. What is thread priority? Should you rely on it?
+1–10, a hint to the OS scheduler. Don't rely on it for correctness — behaviour differs per OS.
+
+### 🔵 Q30. `wait`/`notify` — why must they be inside `synchronized`, and why in a loop?
+You must own the monitor (otherwise `IllegalMonitorStateException`). Use `while (!condition) wait();` because of **spurious wake-ups**, and because another thread may have taken the condition first.
+
+### 🔵 Q31. `notify` vs `notifyAll`
+`notify` wakes one arbitrary waiter (it can wake the wrong one and stall). `notifyAll` wakes all of them to re-check their conditions — the safer default.
+
+### 🔵 Q32. How do you stop a thread correctly?
+Cooperatively: `interrupt()` it, and have the task check `Thread.currentThread().isInterrupted()` or handle `InterruptedException`. `Thread.stop()` is deprecated and unsafe. With executors: `future.cancel(true)` or `shutdownNow()`.
+
+### 🔵 Q33. What should you do when you catch `InterruptedException`?
+Either rethrow it, or restore the flag: `Thread.currentThread().interrupt();`. Never swallow it silently — callers lose the cancellation signal.
+
+### 🔵 Q34. `shutdown()` vs `shutdownNow()` vs `awaitTermination()`
+`shutdown` stops new tasks and lets queued ones finish. `shutdownNow` interrupts running tasks and returns the queued ones. `awaitTermination` blocks until done or a timeout. Graceful pattern: `shutdown` → `awaitTermination` → `shutdownNow`.
+
+### 🔵 Q35. `submit()` vs `execute()`
+`execute(Runnable)` returns nothing, and exceptions go to the uncaught handler. `submit()` returns a `Future`; an exception is stored in it and only surfaces when you call `get()` — easy to lose silently.
+
+### 🔵 Q36. What is `Future` and its limitations?
+A handle to a pending result: `get` (blocking), `cancel`, `isDone`. It can't be chained or combined, and has no callbacks — which is why `CompletableFuture` exists.
+
+### 🔵 Q37. `thenApply` vs `thenApplyAsync`
+`thenApply` runs on whichever thread completes the previous stage (or the caller). `thenApplyAsync` runs on a pool (the common pool by default, or one you pass in).
+
+### 🔵 Q38. `ScheduledExecutorService` — `scheduleAtFixedRate` vs `scheduleWithFixedDelay`
+Fixed rate: starts every N seconds regardless of how long runs take (runs may bunch up). Fixed delay: waits N seconds after each run *finishes*. Catch exceptions in the task — an uncaught one silently cancels future runs.
+
+### 🔵 Q39. Is `HashMap` safe for reads if one thread writes?
+No. Without synchronization, readers can see stale or partially resized data (and before Java 8, an infinite loop during resize). Use `ConcurrentHashMap`, or publish an immutable map safely.
+
+### 🔵 Q40. What is "safe publication"?
+Making an object visible to other threads in a fully constructed state: a `final` field, a `volatile` field, an `AtomicReference`, a concurrent collection, or setting it while holding a lock that readers also take.
+
+### 🔵 Q41. Explain `ReadWriteLock` with a use case
+Many threads can hold the read lock at once; the write lock is exclusive. Good for read-mostly config or caches. Under heavy writes, readers may starve writers unless the lock is fair.
+
+### 🟣 Q42. What is `StampedLock`'s optimistic read?
+Read without locking, then validate the stamp; if a write happened in between, retry under a real read lock. Very fast for read-heavy data, but it isn't reentrant.
+
+### 🟣 Q43. What is false sharing?
+Two threads update different variables that sit on the same CPU cache line, so the line keeps bouncing between cores. `LongAdder` avoids it with padded cells; `@Contended` exists internally in the JDK.
+
+### 🟣 Q44. Explain `ConcurrentHashMap.compute` vs a `get` + `put` sequence
+`get` then `put` is check-then-act and has a race; `compute`/`merge`/`computeIfAbsent` do the whole update atomically for that key. Keep the function short — it runs while holding the bin lock.
+
+### 🟣 Q45. What is a `Semaphore` vs a mutex?
+A semaphore has N permits (it limits concurrency), has no owner, and any thread can release it. A mutex/lock has one owner that must unlock it. Example: `new Semaphore(10)` to allow at most 10 concurrent calls to a fragile API.
+
+### 🟣 Q46. How do parallel streams and `CompletableFuture` share the common pool, and why does it matter?
+Both use `ForkJoinPool.commonPool()` (size = cores − 1). A blocking task there starves every other user in the JVM. Pass a dedicated executor for I/O work.
+
+### 🟣 Q47. Structured concurrency (Java 21 preview, final in 25)
+`StructuredTaskScope` treats related subtasks as one unit: if one fails, the siblings are cancelled, and no thread outlives the scope. It's the virtual-thread-era answer to messy `CompletableFuture` chains.
+
+### 🟣 Q48. How would you implement a thread-safe singleton cache with lazy loading per key?
+```java
+private final ConcurrentHashMap<String, CompletableFuture<Config>> cache = new ConcurrentHashMap<>();
+CompletableFuture<Config> get(String key) {
+    return cache.computeIfAbsent(key, k -> CompletableFuture.supplyAsync(() -> load(k), ioPool));
+}
+```
+Only one load runs per key, even under concurrent requests. Remove failed futures so they can be retried.
+
+### 🔴 Q49. How do you size and isolate thread pools in a service that calls five downstream APIs?
+A separate bounded pool (or semaphore bulkhead) per dependency, sized from target throughput × latency (Little's law: concurrency = rate × time), with timeouts below the caller's timeout and metrics on queue depth, active threads and rejections. On Java 21: virtual threads plus semaphores per dependency.
+
+### 🔴 Q50. What's your approach to reviewing concurrent code?
+Identify the shared mutable state first, and check every access is guarded by the same lock or is atomic. Look for check-then-act, publication, lock ordering, blocking under locks, unbounded queues, swallowed interrupts and missing timeouts. Ask for stress tests (jcstress for low-level code) and prefer simpler designs over clever lock-free code.
+
 ---
 
 ### Quick revision

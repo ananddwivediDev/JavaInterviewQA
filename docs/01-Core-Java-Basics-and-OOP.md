@@ -297,6 +297,85 @@ Reflection is slow-ish (now implemented with method handles since Java 18), brea
 ### Q30. When would you **not** use inheritance or deep abstraction?
 When requirements are unstable (premature abstraction is costlier than duplication: the "rule of three"), when the team is junior, or when performance-critical code needs monomorphic call sites. Favour data-oriented design (records + sealed types + pure functions) for domain models with many variants.
 
+
+---
+
+## More frequently asked questions (Q31–Q50)
+
+### 🟢 Q31. What is the `main` method signature and why is it `static`?
+`public static void main(String[] args)`. It's static so the JVM can call it without creating an object. Since Java 11 you can run a single file directly: `java Hello.java`.
+
+### 🟢 Q32. What is a constructor? Can it be private, final or static?
+It initialises a new object; it has the class name and no return type. It **can be private** (singletons, factories, utility classes). It **can't be** `final`, `static` or `abstract`. If you write no constructor, the compiler adds a default no-arg one.
+
+### 🟢 Q33. `this` vs `super`
+`this` refers to the current object (and `this(...)` calls another constructor in the same class). `super` refers to the parent (`super.method()`, and `super(...)` must be the first statement in a constructor).
+
+### 🟢 Q34. Can we override a static or private method?
+No. Static methods are *hidden* (resolved by the reference type), and private methods aren't visible to subclasses, so a method with the same name is a new method.
+
+### 🟢 Q35. What is an enum and what can it contain?
+A type-safe set of constants. Enums can have fields, constructors (implicitly private), methods, abstract methods per constant, and can implement interfaces. They work in `switch`, `EnumMap` and `EnumSet`.
+```java
+enum Plan {
+    FREE(0), PRO(10);
+    private final int price;
+    Plan(int price) { this.price = price; }
+    int price() { return price; }
+}
+```
+
+### 🟢 Q36. What is a marker interface?
+An interface with no methods that tags a class: `Serializable`, `Cloneable`, `RandomAccess`. Today annotations usually do the same job.
+
+### 🟢 Q37. `instanceof` vs `getClass()` in `equals`
+`instanceof` accepts subclasses (it can break symmetry when subclasses add fields). `getClass() ==` requires the exact same class. Records and final classes avoid the problem.
+
+### 🟢 Q38. What is `Object.toString()` by default?
+`ClassName@hexHashCode`. Override it (records do this for you) so logs are readable — and never print passwords or tokens in it.
+
+### 🟢 Q39. Can a class be both `abstract` and `final`?
+No. `abstract` means "must be extended" and `final` means "can't be extended".
+
+### 🔵 Q40. Diamond problem with default methods
+If two interfaces have the same default method, the implementing class **must override it** and can pick one explicitly:
+```java
+interface A { default String hi() { return "A"; } }
+interface B { default String hi() { return "B"; } }
+class C implements A, B { public String hi() { return A.super.hi(); } }
+```
+Class methods always win over interface defaults.
+
+### 🔵 Q41. What is serialization? What does `transient` do?
+Turning an object into bytes (`ObjectOutputStream`); the class must implement `Serializable`. `transient` fields are skipped. Always declare `serialVersionUID`. Java serialization has a long history of security holes — prefer JSON (Jackson) or Protobuf, and never deserialize untrusted data.
+
+### 🔵 Q42. `Serializable` vs `Externalizable`
+`Serializable` is automatic. `Externalizable` makes you write `writeExternal`/`readExternal` yourself (more control, needs a public no-arg constructor).
+
+### 🔵 Q43. What are wrapper caches besides `Integer`?
+`Byte`, `Short`, `Long` and `Character` (0–127) cache values; `Boolean.TRUE`/`FALSE` are constants. `Float`/`Double` have no cache. This is why `==` on wrappers is a classic bug.
+
+### 🔵 Q44. What is the difference between `Math.round`, `floor` and `ceil`? Why use `BigDecimal` for money?
+`round(2.5)` = 3, `round(-2.5)` = -2, `floor` goes down, `ceil` goes up. `double` can't represent 0.1 exactly (`0.1 + 0.2 != 0.3`), so money uses `BigDecimal` with an explicit `RoundingMode`, built from a `String` (`new BigDecimal("0.10")`), or a `long` count of cents.
+
+### 🔵 Q45. What are annotations and retention policies?
+Metadata on code. Retention: `SOURCE` (dropped by the compiler, e.g. `@Override`), `CLASS` (kept in `.class` but not at runtime, the default), `RUNTIME` (readable by reflection — Spring and JPA use these).
+
+### 🔵 Q46. What happens when you widen vs narrow a primitive?
+Widening (`int` → `long`) is automatic. Narrowing (`long` → `int`) needs a cast and may overflow silently. Use `Math.toIntExact` or `Math.addExact` to get an exception instead of a wrong number.
+
+### 🟣 Q47. What is the "effectively final" rule and why does it exist?
+Lambdas and inner classes can only capture local variables that are never reassigned, because they capture a **copy** of the value. Allowing reassignment would make the copy and the original disagree, and would invite races.
+
+### 🟣 Q48. How do `hashCode` collisions affect performance, and how do you write a good `hashCode`?
+Many collisions turn a `HashMap` bucket into a list or tree, so lookups slow down. Use `Objects.hash(a, b, c)` or let records generate it. Include every field used in `equals`, and only immutable ones.
+
+### 🔴 Q49. How would you design a domain model in modern Java (17+)?
+Records for value objects, sealed interfaces for closed variants (e.g. `PaymentResult = Success | Declined | Error`), enums for fixed sets, immutable aggregates with intention-revealing methods (`order.cancel(reason)`), validation in constructors, and no setters. Persistence and JSON mapping stay at the edges.
+
+### 🔴 Q50. How do you review a junior's Java code — what do you look for first?
+Correctness and edge cases (null, empty, concurrency), naming and clarity, error handling, tests, then design (responsibilities, coupling), then performance only where it matters. Explain *why* in the comments, link to team standards, and praise good choices.
+
 ---
 
 ### Quick revision

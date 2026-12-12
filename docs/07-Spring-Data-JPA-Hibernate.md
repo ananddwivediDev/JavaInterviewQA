@@ -177,6 +177,106 @@ Flyway/Liquibase for every change, versioned in the same repo. Use **expand → 
 | Schema per tenant | Good | Medium | Same, switch the schema |
 | Shared tables + `tenant_id` | Weakest | Lowest | `@TenantId` (Hibernate 6) / filters + row-level security in Postgres |
 
+
+---
+
+## More frequently asked questions (Q21–Q50)
+
+### 🟢 Q21. What is ORM?
+Object-Relational Mapping: it maps classes to tables and objects to rows, so you work with objects and the ORM generates the SQL. It removes JDBC boilerplate but hides SQL costs.
+
+### 🟢 Q22. `EntityManager` vs `Session`
+`EntityManager` is the JPA standard API; Hibernate's `Session` extends it with extra features. Unwrap it when needed: `em.unwrap(Session.class)`.
+
+### 🟢 Q23. `@Table`, `@Column`, `@Transient`
+Map the table name, the column details (name, nullable, length, unique), and fields that must not be persisted.
+
+### 🟢 Q24. `@OneToOne`, `@OneToMany`, `@ManyToOne`, `@ManyToMany`
+The relationship types. The **owning side** holds the foreign key (`@JoinColumn`); the inverse side uses `mappedBy`. In one-to-many, the `@ManyToOne` child side owns the FK.
+
+### 🟢 Q25. `findById` vs `getReferenceById`
+`findById` hits the DB (or the L1 cache) and returns an `Optional`. `getReferenceById` returns a lazy proxy without a query — useful for setting an FK (`order.setCustomer(repo.getReferenceById(id))`). It throws `EntityNotFoundException` only when the proxy is first used.
+
+### 🟢 Q26. What is JPQL?
+A query language over **entities and fields**, not tables and columns: `select o from Order o where o.status = :s`. `nativeQuery = true` runs raw SQL.
+
+### 🟢 Q27. What does `spring.jpa.hibernate.ddl-auto` do?
+`none`/`validate`/`update`/`create`/`create-drop`. Use `validate` in production, with Flyway/Liquibase owning the schema.
+
+### 🔵 Q28. `@Embeddable` and `@Embedded`
+A value object stored in the owner's table (Address inside Customer). There's no separate identity; you can rename columns with `@AttributeOverride`.
+
+### 🔵 Q29. Inheritance mapping strategies
+`SINGLE_TABLE` (one table with a discriminator — fastest, but nullable columns), `JOINED` (normalised tables + joins), `TABLE_PER_CLASS` (union queries — avoid). Often composition beats entity inheritance.
+
+### 🔵 Q30. Why does `@ManyToMany` with `List` cause problems?
+Hibernate deletes and re-inserts the whole join table on changes (bag semantics). Use `Set`, or better, model the join table as an entity with its own fields (e.g. `Enrollment` with a date).
+
+### 🔵 Q31. `JOIN FETCH` with pagination — what goes wrong?
+Fetching a collection with `setMaxResults` makes Hibernate paginate **in memory** (warning HHH90003004) and load everything. Fix: page the parent IDs first, then fetch the children for those IDs, or use `@BatchSize`.
+
+### 🔵 Q32. What is `MultipleBagFetchException`?
+Join-fetching two `List` collections at once (a cartesian product). Use `Set`s, fetch in separate queries, or rely on batch fetching.
+
+### 🔵 Q33. `flush()` vs `commit()`
+`flush` sends pending SQL to the DB inside the transaction (still rollback-able). `commit` ends the transaction. Auto-flush happens before queries that might see the pending changes.
+
+### 🔵 Q34. How do you write a dynamic search query?
+The Criteria API or Spring Data `Specification`:
+```java
+static Specification<Order> hasStatus(Status s) { return (root, q, cb) -> s == null ? null : cb.equal(root.get("status"), s); }
+repo.findAll(where(hasStatus(status)).and(createdAfter(from)), pageable);
+```
+Alternatives: Querydsl, or jOOQ for complex SQL.
+
+### 🔵 Q35. `@Modifying` queries
+Bulk `UPDATE`/`DELETE` JPQL needs `@Modifying` + `@Transactional`. It bypasses the persistence context, so add `clearAutomatically = true` to avoid stale entities, and remember bulk updates skip `@Version` and lifecycle callbacks.
+
+### 🔵 Q36. Entity lifecycle callbacks and auditing
+`@PrePersist`, `@PreUpdate`, `@PostLoad`… For audit columns use Spring Data auditing: `@EnableJpaAuditing`, `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy` with an `AuditorAware` bean.
+
+### 🔵 Q37. Soft delete
+A `deleted` flag + `@SQLDelete(sql = "update orders set deleted = true where id = ?")` + `@SQLRestriction("deleted = false")` (Hibernate 6.3+; `@Where` before that). Unique constraints must include the flag (or use a partial index).
+
+### 🔵 Q38. Why shouldn't you return entities from REST controllers?
+It exposes the internal schema, causes lazy-loading surprises during serialization, creates infinite recursion with bidirectional relations, and lets clients over-post fields. Map to DTOs/records.
+
+### 🔵 Q39. How do you map JSON or enum columns?
+Hibernate 6: `@JdbcTypeCode(SqlTypes.JSON)` on a field (a `Map` or a record) maps to Postgres `jsonb`. Enums: `@Enumerated(STRING)`, or an `AttributeConverter` for custom codes.
+
+### 🔵 Q40. What is an `AttributeConverter`?
+It converts between an entity attribute type and a DB column type: `Money` ↔ `BIGINT` cents, an encrypted string, a list ↔ CSV. Declared with `@Converter(autoApply = true)`.
+
+### 🟣 Q41. How does Hibernate decide what to UPDATE?
+Dirty checking compares the current state with the snapshot taken at load time, and by default updates all columns. `@DynamicUpdate` updates only the changed columns (useful for wide tables or concurrent column-level edits).
+
+### 🟣 Q42. What is the "open session in view" anti-pattern?
+It keeps the persistence context open through view rendering or serialization, so lazy loading quietly fires queries outside the service layer, holds DB connections longer and hides N+1 problems. Disable it with `spring.jpa.open-in-view=false`.
+
+### 🟣 Q43. How do you handle `OptimisticLockException` in an API?
+Return `409 Conflict` (or `412` with ETags) so the client refreshes and retries; or retry automatically on the server for commutative operations (with Spring Retry, max 3 attempts, inside a new transaction).
+
+### 🟣 Q44. What is the query plan cache and the `IN` clause problem?
+Hibernate caches parsed queries. `IN` lists of varying size create a new plan for every size, so memory grows. Enable `hibernate.query.in_clause_parameter_padding=true`.
+
+### 🟣 Q45. How do you stream a large result set without OOM?
+A Spring Data `Stream<T>` return type (inside a transaction, with try-with-resources) plus a fetch size hint, `ScrollableResults`, or keyset-paged batches with `em.clear()` in between. For exports, plain JDBC streaming is often best.
+
+### 🟣 Q46. How do you log and analyse SQL?
+`logging.level.org.hibernate.SQL=debug` plus bind parameters (`org.hibernate.orm.jdbc.bind=trace`), or datasource-proxy / p6spy for timing. `hibernate.generate_statistics=true` in tests to assert query counts.
+
+### 🟣 Q47. What are read-only transactions really doing?
+Spring sets the JDBC connection to read-only (the DB may optimise and route to a replica via a routing data source) and sets Hibernate's flush mode to MANUAL, so no dirty checking or snapshot overhead.
+
+### 🟣 Q48. How do you route reads to a replica?
+`AbstractRoutingDataSource` with a key chosen from `TransactionSynchronizationManager.isCurrentTransactionReadOnly()`, wrapped in a `LazyConnectionDataSourceProxy`. Watch for replication lag: read-your-own-writes flows must use the primary.
+
+### 🔴 Q49. How do you design aggregates with JPA in a DDD style?
+One repository per aggregate root, children only changed through the root, references to *other* aggregates by ID (not object associations), small aggregates, consistency inside one transaction per aggregate, and domain events for the rest.
+
+### 🔴 Q50. A JPA service is slow under load. What's your investigation checklist?
+Count queries per request (N+1), look at slow-query logs and `EXPLAIN` plans (missing indexes), connection-pool wait times, transaction length, flush or dirty-checking overhead (large persistence contexts), lock waits/deadlocks, the L2 cache hit rate and GC pressure from huge result sets. Fix the biggest item, measure, repeat.
+
 ---
 
 ### Quick revision

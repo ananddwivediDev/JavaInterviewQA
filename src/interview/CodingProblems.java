@@ -7,7 +7,8 @@ import java.util.stream.*;
 
 /**
  * Common Java interview coding problems, solved in Java 17.
- * Run: javac -d out src/interview/CodingProblems.java && java -cp out interview.CodingProblems
+ * Problems 1–22 (23–50 are in MoreCodingProblems.java).
+ * Run: javac -d out src/interview/*.java && java -cp out interview.CodingProblems
  */
 public final class CodingProblems {
 
@@ -243,6 +244,7 @@ public final class CodingProblems {
     // ---------- LRU cache ----------
 
     static final class LruCache<K, V> extends LinkedHashMap<K, V> {
+        private static final long serialVersionUID = 1L;
         private final int capacity;
         LruCache(int capacity) { super(16, 0.75f, true); this.capacity = capacity; }
         @Override protected boolean removeEldestEntry(Map.Entry<K, V> eldest) { return size() > capacity; }

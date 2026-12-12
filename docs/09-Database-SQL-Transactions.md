@@ -257,6 +257,95 @@ No distributed 2PC. Use:
 ### Q29. Zero-downtime schema change on a 500M-row table
 Online tooling (gh-ost/pt-osc for MySQL; in Postgres `ADD COLUMN` without a volatile default is instant) · `CREATE INDEX CONCURRENTLY` · backfill in batches with throttling · expand/contract across releases · feature flags · a rehearsed rollback · monitoring of replication lag and lock waits.
 
+
+---
+
+## More frequently asked questions (Q30–Q50)
+
+### 🟢 Q30. `UNION` vs `UNION ALL`
+`UNION` removes duplicates (a sort or hash step, so slower). `UNION ALL` keeps everything — use it when duplicates are impossible or wanted.
+
+### 🟢 Q31. `CHAR` vs `VARCHAR` vs `TEXT`
+`CHAR(n)` is fixed and padded. `VARCHAR(n)` is variable with a limit. `TEXT` is unbounded. In Postgres they perform the same; choose by constraint semantics.
+
+### 🟢 Q32. What does NULL mean in comparisons?
+NULL is "unknown": `NULL = NULL` is unknown (not true). Use `IS NULL` / `IS NOT NULL`, and `COALESCE(col, default)`. `COUNT(*)` counts rows; `COUNT(col)` skips NULLs.
+
+### 🟢 Q33. What is a view? A materialized view?
+A view is a saved query (no data stored). A materialized view stores the result and must be refreshed (`REFRESH MATERIALIZED VIEW CONCURRENTLY`) — good for expensive reports.
+
+### 🟢 Q34. What is a stored procedure, and should business logic live there?
+Precompiled SQL logic in the DB. It's useful for bulk data operations close to the data; but logic there is harder to test, version and scale, so most teams keep business rules in the application.
+
+### 🔵 Q35. Correlated vs non-correlated subquery
+A non-correlated subquery runs once. A correlated one references the outer row and logically runs per row (`WHERE salary > (SELECT AVG(salary) FROM employee e2 WHERE e2.dept_id = e.dept_id)`); it can often be rewritten as a join or window function.
+
+### 🔵 Q36. `EXISTS` vs `IN` vs `JOIN`
+`EXISTS` stops at the first match and handles NULLs safely. `IN` is fine for small lists or subqueries without NULLs. A `JOIN` can duplicate rows when the relationship is one-to-many. Modern optimisers often produce the same plan for all three.
+
+### 🔵 Q37. Pivot rows into columns
+```sql
+SELECT dept_id,
+       COUNT(*) FILTER (WHERE status = 'ACTIVE')   AS active,
+       COUNT(*) FILTER (WHERE status = 'INACTIVE') AS inactive
+FROM employee GROUP BY dept_id;          -- MySQL: SUM(CASE WHEN status='ACTIVE' THEN 1 ELSE 0 END)
+```
+
+### 🔵 Q38. Top 3 products by revenue per category
+```sql
+SELECT * FROM (
+  SELECT p.category, p.name, SUM(l.qty * l.price) AS revenue,
+         ROW_NUMBER() OVER (PARTITION BY p.category ORDER BY SUM(l.qty * l.price) DESC) AS rn
+  FROM order_line l JOIN product p ON p.id = l.product_id
+  GROUP BY p.category, p.name
+) t WHERE rn <= 3;
+```
+
+### 🔵 Q39. Consecutive days of logins (gaps and islands)
+```sql
+SELECT user_id, MIN(day) AS start_day, MAX(day) AS end_day, COUNT(*) AS streak
+FROM (SELECT user_id, day, day - (ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY day))::int AS grp
+      FROM (SELECT DISTINCT user_id, login_at::date AS day FROM logins) d) t
+GROUP BY user_id, grp HAVING COUNT(*) >= 3;
+```
+
+### 🔵 Q40. Upsert (insert or update)
+```sql
+INSERT INTO stock (sku, qty) VALUES ('A1', 5)
+ON CONFLICT (sku) DO UPDATE SET qty = stock.qty + EXCLUDED.qty;          -- Postgres
+-- MySQL: INSERT … ON DUPLICATE KEY UPDATE qty = qty + VALUES(qty);
+```
+
+### 🔵 Q41. What is a partial (filtered) index?
+An index on a subset of rows: `CREATE INDEX ON orders (created_at) WHERE status = 'OPEN';` — small and fast for hot queries. It also enables "unique among active rows" constraints.
+
+### 🔵 Q42. Hash vs B-tree vs GIN/GiST indexes
+B-tree: equality, ranges, sorting (the default). Hash: equality only. GIN: arrays, JSONB and full-text search. GiST/SP-GiST: geometric, ranges, nearest-neighbour. BRIN: huge, naturally ordered tables (time series).
+
+### 🔵 Q43. Why can too many indexes hurt?
+Every INSERT/UPDATE/DELETE must maintain them (write amplification), they use memory and disk, and they make the planner's choice harder. Drop unused ones (`pg_stat_user_indexes.idx_scan = 0`).
+
+### 🟣 Q44. `SELECT … FOR UPDATE SKIP LOCKED` — what is it for?
+It locks rows and skips rows already locked by others — perfect for job queues where many workers each claim different rows without blocking.
+
+### 🟣 Q45. What is the WAL / redo log?
+Changes are appended to a write-ahead log before data pages are written; on a crash the DB replays the log (durability). WAL also drives replication and point-in-time recovery, and is the source for CDC tools like Debezium.
+
+### 🟣 Q46. Synchronous vs asynchronous replication
+Synchronous waits for the replica to confirm: no data loss on failover, but higher write latency. Asynchronous is faster, but recent transactions can be lost on failover (RPO > 0), and replicas lag.
+
+### 🟣 Q47. What is VACUUM in Postgres and why does it matter?
+MVCC leaves dead row versions; VACUUM reclaims them and prevents transaction-ID wraparound. Autovacuum must keep up — bloat slows queries. Tune it per hot table and watch `n_dead_tup`.
+
+### 🟣 Q48. How do you choose a primary key type?
+`BIGINT` sequences: compact and fast, but guessable and need coordination across shards. UUIDv4: global, but random inserts fragment B-trees. **UUIDv7/ULID**: globally unique *and* time-ordered — a good default for distributed systems. Never use mutable natural keys (email) as the PK.
+
+### 🔴 Q49. How do you design a database for 10× growth?
+Model the access patterns first, choose partition and shard keys early (tenant or customer), use partitioning for time-series tables with retention by dropping partitions, archive cold data, keep reporting off the OLTP DB (CDC → warehouse), plan capacity with headroom, and load-test with production-like data volumes.
+
+### 🔴 Q50. What's your backup and disaster-recovery strategy for a critical database?
+Define RPO and RTO with the business. Automated full backups + continuous WAL/binlog archiving (point-in-time recovery), cross-region copies, encrypted and immutable backups (protection against ransomware), **regular restore drills** (an untested backup isn't a backup), and replicas plus automated failover (Patroni, RDS Multi-AZ) for high availability.
+
 ---
 
 ### Quick revision
